@@ -116,7 +116,6 @@ def mlx_to_hf(mlx_dir: str, hf_dir: str, log: Callable[[str], None]) -> bool:
 
     try:
         import mlx.core as mx
-        from mlx_lm.utils import load_model_weights  # type: ignore
     except ImportError as e:
         log(f"ERROR: mlx not installed ({e}). Run: pip install mlx mlx-lm")
         return False

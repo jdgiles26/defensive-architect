@@ -230,6 +230,28 @@ def build_lora_config(
     """
     import yaml  # lazy
 
+    # Resolve base_model using state.json or model_manager if not a valid directory
+    if not base_model or not Path(base_model).is_dir():
+        state_file = Path(output_dir) / "state.json"
+        if state_file.exists():
+            try:
+                with open(state_file, "r") as f:
+                    state_data = json.load(f)
+                state_path = state_data.get("training_model_path")
+                if state_path and Path(state_path).is_dir():
+                    base_model = state_path
+            except Exception:
+                pass
+
+    if not base_model or not Path(base_model).is_dir():
+        try:
+            import model_manager
+            resolved = model_manager.resolve_training_model(base_model)
+            if resolved and Path(resolved).is_dir():
+                base_model = resolved
+        except Exception:
+            pass
+
     params = params or LoRAParams()
     output_dir_p = Path(output_dir)
     output_dir_p.mkdir(parents=True, exist_ok=True)
@@ -349,6 +371,7 @@ def merge_and_export(
     base_model: str,
     adapter_path: str,
     output_dir: str,
+    dequantize: bool = True,
     progress: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> str:
     """
@@ -356,6 +379,28 @@ def merge_and_export(
 
     Returns the output directory containing the merged model.
     """
+    # Resolve base_model using state.json or model_manager if not a valid directory
+    if not base_model or not Path(base_model).is_dir():
+        state_file = Path(adapter_path).parent / "state.json"
+        if state_file.exists():
+            try:
+                with open(state_file, "r") as f:
+                    state_data = json.load(f)
+                state_path = state_data.get("training_model_path")
+                if state_path and Path(state_path).is_dir():
+                    base_model = state_path
+            except Exception:
+                pass
+
+    if not base_model or not Path(base_model).is_dir():
+        try:
+            import model_manager
+            resolved = model_manager.resolve_training_model(base_model)
+            if resolved and Path(resolved).is_dir():
+                base_model = resolved
+        except Exception:
+            pass
+
     def emit(payload: Dict[str, Any]):
         print("[mlx_train]", payload)
         if progress:
@@ -367,9 +412,9 @@ def merge_and_export(
         "--model", base_model,
         "--adapter-path", adapter_path,
         "--save-path", output_dir,
-        # NOTE: --dequantize is a store_true flag (takes no value); omit it
-        # to keep weights quantized (smaller, faster on Apple Silicon).
     ]
+    if dequantize:
+        cmd.append("--dequantize")
     emit({"type": "log", "line": "$ " + " ".join(cmd)})
 
     try:

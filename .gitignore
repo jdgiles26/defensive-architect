@@ -1,0 +1,31 @@
+# Python Virtual Environment
+venv/
+.venv/
+ENV/
+
+# Python Cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.coverage
+htmlcov/
+
+# macOS files
+.DS_Store
+
+# Local training workbench directories
+wizard_work/
+wizard_server_test.log
+
+# Compiled dependencies & binaries
+llama.cpp/
+build/
+bin/
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo

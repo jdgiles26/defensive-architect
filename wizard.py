@@ -42,6 +42,7 @@ import intent as intent_mod
 import mlx_train
 import robustness
 import gguf_export
+import model_manager
 
 
 # --------------------------------------------------------------------------- #
@@ -67,12 +68,18 @@ GGUF_DIR = WORK_DIR / "gguf_out"
 
 @dataclass
 class WizardState:
-    # Step 1: setup
-    gen_backend: str = "ollama"
-    gen_model: str = "nemotron3:33b-q4_K_M"
-    gguf_path: str = ""
-    hf_token: str = ""
-    preset_id: str = "7b"
+    # Step 1: setup — the model to fine-tune (verified local path)
+    training_model_path: str = ""    # real directory on disk, verified
+    training_model_label: str = ""   # display name
+    training_model_class: str = ""   # "3b"/"7b"/"14b" — for UI hints
+    # Generation model (auto-picked; hidden in UI by default)
+    gen_backend: str = "auto"        # "auto" | "ollama" | "mlx" | "hf"
+    gen_model: str = ""              # ollama tag, mlx path, or hf repo id
+    gen_model_label: str = ""
+    gguf_path: str = ""              # legacy, for manual llamacpp override
+    hf_token: str = ""               # legacy, for hf backend
+    # Hardware detected at setup (cached for display)
+    hardware: Dict[str, Any] = field(default_factory=dict)
 
     # Step 2: parsed goal
     goal_text: str = ""
@@ -87,7 +94,7 @@ class WizardState:
     iters: int = 600
     batch_size: int = 4
     rank: int = 16
-    base_model: str = ""
+    base_model: str = ""             # set from training_model_path at configure time
 
     # Step 6: export
     final_mlx_path: str = ""
@@ -176,11 +183,16 @@ def _run_worker(fn, *args):
 # --------------------------------------------------------------------------- #
 
 class SetupRequest(BaseModel):
-    gen_backend: str = "ollama"
+    training_model_path: str = Field("", description="Verified local path to the model to fine-tune")
+    training_model_label: str = ""
+    training_model_class: str = ""
+    # Optional overrides for generation model (auto-picked if blank)
+    gen_backend: str = "auto"
     gen_model: str = ""
-    gguf_path: str = ""
-    hf_token: str = ""
-    preset_id: str = "7b"
+
+
+class DownloadModelRequest(BaseModel):
+    repo_id: str = Field(..., description="HuggingFace repo id to download")
 
 
 class GoalRequest(BaseModel):
@@ -222,11 +234,37 @@ class ExportRequest(BaseModel):
 # --------------------------------------------------------------------------- #
 
 def _backend_config() -> gemini_distill.BackendConfig:
+    """
+    Build the generation backend config. If the user set gen_backend="auto"
+    (the default), pick the best available: Ollama if installed, else the
+    training model itself loaded as MLX.
+    """
+    backend = STATE.gen_backend
+    model = STATE.gen_model
+    gguf_path = None
+    hf_token = STATE.hf_token or None
+
+    if backend == "auto" or not model:
+        # Auto-pick
+        pick = model_manager.pick_generation_model(STATE.training_model_path)
+        if pick["source"] == "ollama":
+            backend = "ollama"
+            model = pick["model"]
+        elif pick["source"] == "mlx":
+            # The training model is MLX format — we can't use mlx for generation
+            # via the gemini_distill backends (they need ollama/llamacpp/hf).
+            # Try ollama anyway by model name, else fall back to HF remote.
+            backend = "ollama"
+            model = pick.get("label", "")
+        else:
+            backend = "hf"
+            model = "Qwen/Qwen2.5-7B-Instruct"  # reasonable free default
+
     return gemini_distill.BackendConfig(
-        backend=STATE.gen_backend,
-        model=STATE.gen_model,
-        gguf_path=STATE.gguf_path or None,
-        hf_token=STATE.hf_token or None,
+        backend=backend,
+        model=model,
+        gguf_path=gguf_path,
+        hf_token=hf_token,
         temperature=0.7,
         top_p=0.9,
         max_tokens=8192,
@@ -378,17 +416,32 @@ def _worker_manual_import(req: ManualImportRequest):
         emit({"step": "review", "type": "error", "message": str(e)})
 
 
+def _worker_download(req: DownloadModelRequest):
+    """Download a model with progress streaming over WS."""
+    try:
+        def progress(p: Dict[str, Any]):
+            emit({"step": "setup", "type": "download_progress", **p})
+
+        path = model_manager.ensure_model_local(req.repo_id, progress=progress)
+        emit({"step": "setup", "type": "download_done",
+              "repo_id": req.repo_id, "path": path})
+    except Exception as e:
+        emit({"step": "setup", "type": "download_error",
+              "repo_id": req.repo_id, "message": str(e)})
+
+
 def _worker_configure(req: TrainConfigRequest):
     try:
-        preset = mlx_train.get_preset(STATE.preset_id)
-        STATE.base_model = preset.model_id
+        if not STATE.training_model_path or not Path(STATE.training_model_path).is_dir():
+            raise RuntimeError("No training model selected. Complete Step 1 first.")
+        STATE.base_model = STATE.training_model_path  # MLX accepts local dirs
         STATE.iters = req.iters
         STATE.batch_size = req.batch_size
         STATE.rank = req.rank
 
         params = mlx_train.LoRAParams(rank=req.rank)
         cfg = mlx_train.build_lora_config(
-            base_model=preset.model_id,
+            base_model=STATE.training_model_path,
             data_path=str(FINAL_DATASET),
             output_dir=str(WORK_DIR),
             adapter_path=str(ADAPTER_DIR),
@@ -401,7 +454,7 @@ def _worker_configure(req: TrainConfigRequest):
         STATE.completed["configure"] = True
         STATE.save()
         emit({"step": "train", "type": "configured",
-              "config_path": cfg, "model": preset.model_id})
+              "config_path": cfg, "model": STATE.training_model_label})
     except Exception as e:
         emit({"step": "train", "type": "error", "message": str(e)})
 
@@ -473,7 +526,7 @@ def _worker_export(req: ExportRequest):
             gguf_path=STATE.final_gguf_path,
             output_path=str(modelfile_path),
             system_prompt=STATE.system_prompt,
-            name="custom-" + STATE.preset_id,
+            name="custom-model",
         )
         STATE.modelfile_path = str(modelfile_path)
 
@@ -485,6 +538,8 @@ def _worker_export(req: ExportRequest):
               "modelfile_path": STATE.modelfile_path,
               "gguf_skipped": False})
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         emit_log(f"ERROR: {e}")
         emit({"step": "export", "type": "error", "message": str(e)})
 
@@ -535,11 +590,47 @@ def create_app() -> FastAPI:
         STATE.save()
         return STATE.to_dict()
 
-    # --- Info ----------------------------------------------------------- #
+    # --- Info: hardware + models ---------------------------------------- #
 
-    @app.get("/api/presets")
-    async def presets():
-        return {"presets": [asdict(p) for p in mlx_train.MODEL_PRESETS]}
+    @app.get("/api/hardware")
+    async def hardware():
+        """Detect Mac hardware and return training recommendation."""
+        info = model_manager.detect_hardware()
+        return info.to_dict()
+
+    @app.get("/api/models/local")
+    async def local_models():
+        """List models already on disk: HF cache (MLX) + prior outputs + Ollama."""
+        mlx_models = model_manager.list_local_mlx_models()
+        local_dirs = model_manager.list_local_dirs([
+            str(MERGED_MODEL_DIR),
+            str(WORK_DIR / "merged_model"),
+        ])
+        ollama_models = model_manager.list_local_ollama_models()
+        return {
+            "mlx": [m.to_dict() for m in mlx_models],
+            "local_dirs": [m.to_dict() for m in local_dirs],
+            "ollama": [m.to_dict() for m in ollama_models],
+        }
+
+    @app.get("/api/models/curated")
+    async def curated_models():
+        """Curated downloadable models, filtered by this Mac's RAM."""
+        hw = model_manager.detect_hardware()
+        fitting = model_manager.get_curated_for_ram(int(hw.ram_gb) if hw.ram_gb else 32)
+        return {
+            "hardware": hw.to_dict(),
+            "models": [
+                {
+                    "repo_id": m.repo_id, "label": m.label,
+                    "size_class": m.size_class, "min_ram_gb": m.min_ram_gb,
+                    "download_gb": m.download_gb, "good_for": m.good_for,
+                    "recommended": m.recommended,
+                    "cached": model_manager.is_model_cached(m.repo_id),
+                }
+                for m in fitting
+            ],
+        }
 
     @app.get("/api/backends")
     async def backends():
@@ -578,22 +669,45 @@ def create_app() -> FastAPI:
 
     # --- Step 1: Setup -------------------------------------------------- #
 
+    @app.post("/api/models/download")
+    async def download_model(req: DownloadModelRequest):
+        """Download a model from HuggingFace with WS progress streaming."""
+        _run_worker(_worker_download, req)
+        return {"status": "started"}
+
     @app.post("/api/setup")
     async def setup(req: SetupRequest):
-        if req.gen_backend not in gemini_distill._BACKENDS:
-            raise HTTPException(400, f"Unknown backend: {req.gen_backend}")
-        if req.gen_backend == "llamacpp" and not (req.gguf_path and Path(req.gguf_path).is_file()):
-            raise HTTPException(400, f"GGUF not found: {req.gguf_path}")
-        try:
-            mlx_train.get_preset(req.preset_id)
-        except ValueError as e:
-            raise HTTPException(400, str(e))
+        """
+        Confirm the training model selection. The path MUST be a real local
+        directory — this is what makes Step 1 "just work": no abstract repo
+        IDs that fail at training time.
+        """
+        if not req.training_model_path:
+            raise HTTPException(400, "Select a training model first.")
+        if not Path(req.training_model_path).is_dir():
+            raise HTTPException(400, f"Model path not found on disk: {req.training_model_path}")
+        # Verify it looks like a model
+        if not (Path(req.training_model_path) / "config.json").exists():
+            raise HTTPException(400, f"Not a valid model directory (no config.json): {req.training_model_path}")
 
-        STATE.gen_backend = req.gen_backend
-        STATE.gen_model = req.gen_model or STATE.gen_model
-        STATE.gguf_path = req.gguf_path
-        STATE.hf_token = req.hf_token
-        STATE.preset_id = req.preset_id
+        STATE.training_model_path = req.training_model_path
+        STATE.training_model_label = req.training_model_label or Path(req.training_model_path).name
+        STATE.training_model_class = req.training_model_class
+
+        # Auto-pick generation model (user can override via Advanced)
+        if req.gen_backend and req.gen_backend != "auto":
+            STATE.gen_backend = req.gen_backend
+            STATE.gen_model = req.gen_model
+        else:
+            pick = model_manager.pick_generation_model(req.training_model_path)
+            STATE.gen_backend = pick["source"] if pick["source"] != "none" else "auto"
+            STATE.gen_model = pick["model"]
+            STATE.gen_model_label = pick.get("label", "")
+
+        # Cache hardware info for display
+        if not STATE.hardware:
+            STATE.hardware = model_manager.detect_hardware().to_dict()
+
         STATE.completed["setup"] = True
         STATE.current_step = 2
         STATE.save()

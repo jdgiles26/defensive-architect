@@ -150,20 +150,19 @@
 <script>
 // ────────────────────────────────────────────────────────────────────────── //
 const STEPS = [
-  {id:"setup",   n:1, label:"Setup",            title:"Pick Your Models",       sub:"Choose the local model that generates data + the model you'll train"},
+  {id:"setup",   n:1, label:"Choose Model",     title:"Choose Your Training Model", sub:"Pick a local model to fine-tune — or download one"},
   {id:"goal",    n:2, label:"Describe Goal",    title:"Describe Your Goal",     sub:"In plain English — the AI parses it into a structured spec"},
   {id:"generate",n:3, label:"Generate Dataset", title:"Generate Dataset",       sub:"Your local model synthesizes training data for your goal"},
   {id:"review",  n:4, label:"Review & Import",  title:"Review & Refine",        sub:"Approve the dataset, edit, or import your own"},
   {id:"train",   n:5, label:"Train",            title:"Train (Local MLX)",      sub:"LoRA fine-tune on your Mac — real loss curve, no cloud"},
   {id:"export",  n:6, label:"Export & Download",title:"Export & Download",      sub:"Fuse, convert to GGUF, download — use in Ollama or anywhere"},
 ];
-let state = {completed:{}, goal_spec:{}, gen_backend:"ollama", preset_id:"7b"};
+let state = {completed:{}};
 let active = 1;
-let presets=[], backends={};
 let lossHistory=[];
 
 async function init(){
-  await Promise.all([loadState(), loadPresets(), loadBackends(), loadLlamaStatus()]);
+  await Promise.all([loadState(), loadLlamaStatus()]);
   // jump to first incomplete step
   for (const s of STEPS){ if(!state.completed[s.id]){ active=s.n; break; } active=s.n+1; }
   active = Math.min(active, 6);
@@ -171,8 +170,6 @@ async function init(){
 }
 
 async function loadState(){ const r=await fetch("/api/state"); state={...state, ...(await r.json())}; }
-async function loadPresets(){ const r=await fetch("/api/presets"); presets=(await r.json()).presets||[]; }
-async function loadBackends(){ const r=await fetch("/api/backends"); backends=await r.json(); }
 async function loadLlamaStatus(){
   try{
     const r=await fetch("/api/llamacpp/status"); const d=await r.json();
@@ -210,77 +207,248 @@ function renderContent(){
   const c=document.getElementById("content");
   c.innerHTML = ({setup:renderSetup, goal:renderGoal, generate:renderGenerate,
                   review:renderReview, train:renderTrain, export_:renderExport}[s.id]||renderSetup)();
-  if(s.id==="setup"){ selBackend(state.gen_backend||"ollama"); selPreset(state.preset_id||"7b"); }
-}
-
-// ─── Step 1: Setup ───────────────────────────────────────────────────────── //
-function renderSetup(){
-  const pcards = presets.map(p=>`<div class="opt" id="ps-${p.id}" onclick="selPreset('${p.id}')">
-    <div class="title">${p.label} ${p.recommended?'<span class="rec">RECOMMENDED</span>':''}</div>
-    <div class="meta"><div>${p.model_id}</div><div>📊 ${p.memory_gb}</div><div>⏱ ~${p.time_per_epoch}/epoch</div></div>
-  </div>`).join("");
-  return `
-  <div class="card">
-    <h3>Generation model (writes your dataset)</h3>
-    <p>The local model the AI uses to synthesize training data in Step 3.</p>
-    <div class="opt-grid">
-      <div class="opt" id="bk-ollama" onclick="selBackend('ollama')"><div class="name">Ollama</div><div class="desc">local daemon</div><div class="badge" id="bk-ollama-s">…</div></div>
-      <div class="opt" id="bk-llamacpp" onclick="selBackend('llamacpp')"><div class="name">llama.cpp</div><div class="desc">.gguf file</div><div class="badge" id="bk-llamacpp-s">…</div></div>
-      <div class="opt" id="bk-hf" onclick="selBackend('hf')"><div class="name">HuggingFace</div><div class="desc">free remote</div><div class="badge" id="bk-hf-s">…</div></div>
-    </div>
-  </div>
-  <div class="card" id="bkConfig"></div>
-  <div class="card">
-    <h3>Training model (what you fine-tune)</h3>
-    <p>The base model MLX will LoRA-tune in Step 5. Honest guidance for a 64GB Mac.</p>
-    <div class="opt-grid">${pcards}</div>
-  </div>
-  <div class="actions"><div class="spacer"></div><button class="btn" onclick="submitSetup()">Continue →</button></div>`;
-}
-function selBackend(b){
-  state.gen_backend=b;
-  ["ollama","llamacpp","hf"].forEach(x=>{
-    const el=document.getElementById("bk-"+x); if(el) el.classList.toggle("selected",x===b);
-    const hs=document.getElementById("bk-"+x+"-s");
-    if(hs){ const h=backends.health?.[x]; hs.textContent=h?"ready":"not installed"; hs.className="badge "+(h?"":"miss"); }
-  });
-  const card=document.getElementById("bkConfig");
-  if(b==="ollama"){
-    card.innerHTML=`<h3>Ollama model</h3>
-      <div class="field"><label>Installed models</label><select id="omSel" onchange="document.getElementById('omInp').value=this.value"><option value="">loading…</option></select></div>
-      <div class="field"><label>Or custom tag</label><input type="text" id="omInp" value="${state.gen_model||''}" placeholder="nemotron3:33b-q4_K_M"></div>`;
-    loadOllamaIntoSelect();
-  } else if(b==="llamacpp"){
-    card.innerHTML=`<h3>GGUF file</h3>
-      <div class="field"><label>Path to .gguf</label><input type="text" id="gp" value="${state.gguf_path||''}" placeholder="/path/to/model.gguf"></div>
-      <div class="hint">Used as the dataset generator. No daemon needed.</div>`;
-  } else if(b==="hf"){
-    card.innerHTML=`<h3>HuggingFace</h3>
-      <div class="field"><label>Model id</label><input type="text" id="hm" value="${state.gen_model||''}" placeholder="meta-llama/Llama-3.1-8B-Instruct"></div>
-      <div class="field"><label>HF token <span style="color:var(--muted)">(free)</span></label><input type="password" id="ht" value="${state.hf_token||''}" placeholder="hf_…"></div>`;
+  if(s.id==="setup"){
+    // Restore previously selected model if coming back, then load fresh data
+    if(state.training_model_path){
+      selectedModel = {path:state.training_model_path, label:state.training_model_label, size_class:state.training_model_class};
+      document.getElementById("setupContinueBtn").disabled = false;
+    }
+    loadSetupData();
   }
 }
-async function loadOllamaIntoSelect(){
-  const sel=document.getElementById("omSel"); if(!sel) return;
-  try{
-    const r=await fetch("/api/ollama/models"); const d=await r.json();
-    const ms=d.models||[]; if(!ms.length){sel.innerHTML='<option value="">none — type a tag</option>';return;}
-    sel.innerHTML=ms.map(m=>`<option value="${m}" ${m===state.gen_model?'selected':''}>${m}</option>`).join("");
-  }catch(e){sel.innerHTML='<option value="">Ollama not reachable</option>';}
+
+// ─── Step 1: Setup (Choose Training Model) ───────────────────────────────── //
+let hwInfo = null;       // cached hardware detection
+let localModels = null;  // cached local model scan
+let curatedList = null;  // cached curated download list
+let selectedModel = {path:"", label:"", size_class:""};  // the chosen training model
+
+function renderSetup(){
+  return `
+  <!-- Hardware Info Badge -->
+  <div id="hwBadge" class="card" style="display: flex; align-items: center; gap: 14px; padding: 14px 20px;">
+    <div style="font-size: 24px;">🖥</div>
+    <div>
+      <div style="font-size: 14px; font-weight: 600;" id="hwBadgeTitle">Detecting hardware…</div>
+      <div style="font-size: 12px; color: var(--muted);" id="hwBadgeDesc">Probing system memory and architecture.</div>
+    </div>
+  </div>
+
+  <!-- Panels Container: Side-by-Side Split -->
+  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px;">
+    <!-- Local List Panel -->
+    <div class="card" style="margin-bottom: 0; display: flex; flex-direction: column;">
+      <h3>📦 Models already on your Mac</h3>
+      <p style="margin-bottom: 16px; font-size: 13px; color: var(--muted);">Pick one to fine-tune — no download needed.</p>
+      <div id="localModelsList" style="flex: 1; min-height: 200px; display: flex; flex-direction: column; gap: 8px; max-height: 400px; overflow-y: auto;">
+        <div style="color: var(--muted); font-style: italic; font-size: 13px;">Scanning local paths...</div>
+      </div>
+    </div>
+
+    <!-- Download Panel -->
+    <div class="card" style="margin-bottom: 0; display: flex; flex-direction: column;">
+      <h3>⬇ Download a model to fine-tune</h3>
+      <p style="margin-bottom: 16px; font-size: 13px; color: var(--muted);">Curated models compatible with your hardware.</p>
+      <div id="curatedList" style="flex: 1; min-height: 200px; display: flex; flex-direction: column; gap: 8px; max-height: 400px; overflow-y: auto;">
+        <div style="color: var(--muted); font-style: italic; font-size: 13px;">Loading curated catalog...</div>
+      </div>
+      <div class="log-box" id="downloadLog" style="display:none;margin-top:12px; max-height: 150px;"></div>
+    </div>
+  </div>
+
+  <!-- Selected model bar & Continue button -->
+  <div class="card" id="selectedCard" style="display:none; align-items: center; justify-content: space-between; gap: 16px;">
+    <div style="flex: 1;">
+      <h3 style="margin: 0 0 6px 0;">✓ Target Training Model Selected</h3>
+      <div id="selectedInfo" style="font-size: 13px; color: var(--muted);"></div>
+    </div>
+    <div>
+      <button class="btn" id="setupContinueBtn" disabled onclick="submitSetup()" style="padding: 12px 24px; font-size: 15px;">Continue to Describe Goal →</button>
+    </div>
+  </div>`;
 }
-function selPreset(id){
-  state.preset_id=id;
-  presets.forEach(p=>{const el=document.getElementById("ps-"+p.id); if(el) el.classList.toggle("selected",p.id===id);});
+
+async function loadSetupData(){
+  // 1. Hardware
+  const hwRes = await fetch("/api/hardware"); hwInfo = await hwRes.json();
+  const badgeTitle = document.getElementById("hwBadgeTitle");
+  const badgeDesc = document.getElementById("hwBadgeDesc");
+  const badgeEl = document.getElementById("hwBadge");
+  
+  if(!hwInfo.can_train){
+    if (badgeEl) badgeEl.style.borderColor = "var(--red)";
+    if (badgeTitle) badgeTitle.innerHTML = `<span style="color:var(--red)">⚠ Training Unsupported</span>`;
+    if (badgeDesc) badgeDesc.textContent = hwInfo.warning || "Requires Apple Silicon and at least 16 GB RAM.";
+    return;
+  }
+  
+  const sizeLabel = {3b:"3B models", "7b":"7B–8B models (recommended)", "14b":"up to 14B models", "24b":"up to 24B models"}[hwInfo.recommended_max_size] || "small models";
+  if (badgeTitle) badgeTitle.textContent = `${hwInfo.chip} · ${hwInfo.ram_gb} GB unified memory`;
+  if (badgeDesc) {
+    badgeDesc.innerHTML = `Mac hardware is fully ready. Recommended: <strong>${sizeLabel}</strong>. ${hwInfo.warning ? `<span style="color:var(--yellow)">⚠ ${hwInfo.warning}</span>` : ''}`;
+  }
+
+  // 2. Local models
+  const lmRes = await fetch("/api/models/local"); localModels = await lmRes.json();
+  renderLocalModels();
+
+  // 3. Curated download list
+  const cmRes = await fetch("/api/models/curated"); curatedList = await cmRes.json();
+  renderCuratedList();
 }
+
+function renderLocalModels(){
+  const list = document.getElementById("localModelsList");
+  if (!list) return;
+  const all = [...(localModels.mlx||[]), ...(localModels.local_dirs||[])];
+
+  if(!all.length){
+    list.innerHTML = `<div style="padding: 20px; text-align: center; color: var(--muted); border: 1px dashed var(--border); border-radius: 8px;">
+      <span style="font-size: 20px; display: block; margin-bottom: 8px;">📦</span>
+      No local models found on disk.<br>Download one from the curated list on the right.
+    </div>`;
+    return;
+  }
+
+  // Auto-select the recommended one (or the first)
+  if(!selectedModel.path){
+    const rec = all.find(m=>m.recommended) || all[0];
+    if(rec) selectModel(rec.path, rec.label, rec.size_class);
+  }
+
+  list.innerHTML = all.map(m=>{
+    const sel = selectedModel.path === m.path;
+    const rec = m.recommended ? '<span class="badge green" style="margin-left:6px">best fit</span>' : '';
+    const sc = m.size_class !== "unknown" ? ` (${m.size_class.toUpperCase()})` : "";
+    return `<div class="opt ${sel?'selected':''}" onclick='selectModel(${JSON.stringify(m.path)}, ${JSON.stringify(m.label)}, "${m.size_class}")' style="margin-bottom: 8px;">
+      <div class="title">${m.label}${sc}${rec}</div>
+      <div class="meta">
+        <div>${m.size_gb>0?(m.size_gb.toFixed(1)+" GB on disk"):""} · ${m.source}</div>
+        ${m.repo_id?`<div style="font-family:monospace;font-size:9px;color:var(--muted);word-break:break-all;">${m.repo_id}</div>`:""}
+        ${m.path?`<div style="font-family:monospace;font-size:9px;color:var(--muted);word-break:break-all;">${m.path}</div>`:""}
+      </div>
+    </div>`;
+  }).join("");
+}
+
+function renderCuratedList(){
+  const list = document.getElementById("curatedList");
+  if (!list) return;
+  const models = curatedList.models || [];
+
+  if(!models.length){
+    list.innerHTML = `<div style="padding: 20px; text-align: center; color: var(--muted); border: 1px dashed var(--border); border-radius: 8px;">
+      No compatible download options found for your hardware.
+    </div>`;
+    return;
+  }
+
+  list.innerHTML = models.map(m=>{
+    const rec = m.recommended ? '<span class="rec">RECOMMENDED</span>' : '';
+    const cached = m.cached ? '<span class="badge green" style="margin-left:6px">cached</span>' : '';
+    const tags = (m.good_for||[]).map(t=>`<span class="badge yellow" style="margin-right:4px; font-size: 9px; padding: 1px 4px;">${t}</span>`).join("");
+    return `<div class="opt" style="margin-bottom: 8px; cursor: default;">
+      <div class="title" style="display:flex; justify-content:space-between; align-items:center;">
+        <span><strong>${m.label}</strong> <span style="color:var(--muted);font-weight:normal;font-size:11px;">(${m.size_class.toUpperCase()})</span></span>
+        <div style="display:flex; gap:4px; align-items:center;">${rec}${cached}</div>
+      </div>
+      <div class="meta">
+        <div>${m.download_gb} GB download · needs ${m.min_ram_gb} GB RAM</div>
+        <div style="margin-top:4px; display:flex; flex-wrap:wrap; gap:2px;">${tags}</div>
+        <div style="font-family:monospace;font-size:9px;color:var(--muted);margin-top:4px;word-break:break-all;">${m.repo_id}</div>
+      </div>
+      <div style="margin-top:8px">
+        <button class="btn ${m.cached?'secondary':''}" onclick='downloadModel("${m.repo_id}","${m.label}","${m.size_class}")' style="font-size:11px; padding: 6px 12px; width:100%;">
+          ${m.cached?'✓ Use Cached Model':'⬇ Download & Select'}
+        </button>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+function selectModel(path, label, sizeClass){
+  selectedModel = {path, label, size_class:sizeClass};
+  // Update local-model highlight
+  renderLocalModels();
+  // Show selected card + enable continue
+  const sc = document.getElementById("selectedCard");
+  if (sc) {
+    sc.style.display = "flex";
+  }
+  const infoEl = document.getElementById("selectedInfo");
+  if (infoEl) {
+    infoEl.innerHTML =
+      `<p style="margin:0;">You'll fine-tune <strong>${label}</strong> (${sizeClass.toUpperCase()}).</p>
+       <div style="font-family:monospace;font-size:10px;color:var(--muted);word-break:break-all;">${path}</div>`;
+  }
+  const btn = document.getElementById("setupContinueBtn");
+  if (btn) {
+    btn.disabled = false;
+  }
+}
+
+async function downloadModel(repoId, label, sizeClass){
+  const logBox = document.getElementById("downloadLog");
+  if (logBox) {
+    logBox.style.display = "block";
+    logBox.innerHTML = "";
+  }
+  logLine("downloadLog", `Downloading ${repoId} (~from HuggingFace)…`, "");
+  logLine("downloadLog", "This may take several minutes depending on model size and your connection.", "muted");
+  // Disable all download buttons while active
+  document.querySelectorAll("#curatedList .btn").forEach(b=>b.disabled=true);
+
+  await fetch("/api/models/download", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({repo_id: repoId}),
+  });
+}
+
+function handleSetupWS(m){
+  if(m.type === "download_progress"){
+    const logBox = document.getElementById("downloadLog");
+    if(logBox){
+      if(m.message) logLine("downloadLog", m.message, "muted");
+      else if(m.repo_id) logLine("downloadLog", `Working on ${m.repo_id}…`, "muted");
+    }
+  } else if(m.type === "download_done"){
+    logLine("downloadLog", `✓ Downloaded to ${m.path}`, "success");
+    logLine("downloadLog", "Refreshing local model list…", "");
+    loadSetupData().then(()=>{
+      const all = [...(localModels?.mlx||[]), ...(localModels?.local_dirs||[])];
+      const found = all.find(x=>x.path === m.path || x.repo_id === m.repo_id);
+      if(found) selectModel(found.path, found.label, found.size_class);
+      document.querySelectorAll("#curatedList .btn").forEach(b=>b.disabled=false);
+    });
+  } else if(m.type === "download_error"){
+    logLine("downloadLog", `✗ ${m.message}`, "error");
+    document.querySelectorAll("#curatedList .btn").forEach(b=>b.disabled=false);
+  }
+}
+
 async function submitSetup(){
-  const b=state.gen_backend; let model="",gguf="",token="";
-  if(b==="ollama") model=document.getElementById("omInp").value.trim()||document.getElementById("omSel").value;
-  else if(b==="llamacpp") gguf=document.getElementById("gp").value.trim();
-  else if(b==="hf"){ model=document.getElementById("hm").value.trim(); token=document.getElementById("ht").value.trim(); }
-  const body={gen_backend:b,gen_model:model,gguf_path:gguf,hf_token:token,preset_id:state.preset_id};
-  const r=await fetch("/api/setup",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-  if(!r.ok){const e=await r.json().catch(()=>({detail:"?"}));alert("Setup failed: "+e.detail);return;}
-  state={...state,...(await r.json())}; active=2; renderStepper(); renderContent();
+  if(!selectedModel.path){ alert("Select a model first."); return; }
+  // Read advanced overrides if present
+  let genBackend="auto", genModel="";
+  const advSrc = document.getElementById("advGenSource");
+  if(advSrc && advSrc.value !== "auto"){
+    genBackend = advSrc.value;
+    genModel = document.getElementById("advGenModel").value.trim();
+  }
+  const body = {
+    training_model_path: selectedModel.path,
+    training_model_label: selectedModel.label,
+    training_model_class: selectedModel.size_class,
+    gen_backend: genBackend,
+    gen_model: genModel,
+  };
+  const r = await fetch("/api/setup", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify(body),
+  });
+  if(!r.ok){ const e=await r.json().catch(()=>({detail:"?"})); alert("Setup failed: "+e.detail); return; }
+  state = {...state, ...(await r.json())};
+  active = 2; renderStepper(); renderContent();
 }
 
 // ─── Step 2: Goal ────────────────────────────────────────────────────────── //
@@ -391,11 +559,12 @@ async function approve(){
 
 // ─── Step 5: Train ───────────────────────────────────────────────────────── //
 function renderTrain(){
-  const preset=presets.find(p=>p.id===state.preset_id)||presets[1];
   return `
   <div class="card">
     <h3>LoRA Training Config</h3>
-    <p>Base model: <code>${preset?.model_id||'???'}</code> — ${preset?.note||''}</p>
+    <p>Training model: <strong>${state.training_model_label||'unknown'}</strong>
+       ${state.training_model_class?`(${state.training_model_class.toUpperCase()})`:''}</p>
+    <div style="font-family:monospace;font-size:10px;color:var(--muted);margin-bottom:12px">${state.training_model_path||''}</div>
     <div class="row">
       <div class="field"><label>Iterations</label><input type="number" id="iters" value="${state.iters||600}" step="50"></div>
       <div class="field"><label>Batch size</label><input type="number" id="bs" value="${state.batch_size||4}"></div>
@@ -499,7 +668,8 @@ function connectWS(){
 }
 function handle(m){
   const step=m.step;
-  if(step==="goal") handleGoal(m);
+  if(step==="setup") handleSetupWS(m);
+  else if(step==="goal") handleGoal(m);
   else if(step==="generate") handleGen(m);
   else if(step==="review") handleReview(m);
   else if(step==="train") handleTrain(m);

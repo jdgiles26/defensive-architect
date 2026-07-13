@@ -20,6 +20,9 @@ A complete, **fully local** workbench for fine-tuning language models on Apple S
 
 ---
 
+> [!TIP]
+> Looking for a detailed, screen-by-screen walkthrough with input examples? Check out the [Wizard User Manual](file:///Users/joshua.giles/ZCodeProject/defensive-architect/WIZARD_GUIDE.md).
+
 ## What This Project Does
 
 This is a **self-contained fine-tuning workbench** that runs entirely on your Mac. You give it a goal in natural language ("I want a model that writes terse Rust for game dev"), and it:
