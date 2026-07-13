@@ -1,0 +1,21 @@
+{
+  "gen_backend": "ollama",
+  "gen_model": "nemotron3:33b-q4_K_M",
+  "gguf_path": "",
+  "hf_token": "",
+  "preset_id": "7b",
+  "goal_text": "",
+  "goal_spec": {},
+  "n_samples": 50,
+  "dataset_rows": 0,
+  "system_prompt": "",
+  "iters": 600,
+  "batch_size": 4,
+  "rank": 16,
+  "base_model": "",
+  "final_mlx_path": "",
+  "final_gguf_path": "",
+  "modelfile_path": "",
+  "completed": {},
+  "current_step": 1
+}

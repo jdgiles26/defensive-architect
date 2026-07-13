@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Defensive Architect — Fine-Tuning Workbench</title>
+<style>
+  :root {
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --border:#30363d;
+    --text:#e6edf3; --muted:#8b949e; --accent:#2f81f7; --accent2:#1f6feb;
+    --green:#3fb950; --red:#f85149; --yellow:#d29922; --r:10px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+       background:var(--bg);color:var(--text);height:100vh;display:flex;overflow:hidden}
+  .sidebar{width:280px;background:var(--panel);border-right:1px solid var(--border);
+           padding:24px 0;display:flex;flex-direction:column;flex-shrink:0}
+  .brand{padding:0 24px 24px;border-bottom:1px solid var(--border);margin-bottom:16px}
+  .brand h1{margin:0;font-size:16px;font-weight:600}
+  .brand p{margin:4px 0 0;font-size:12px;color:var(--muted)}
+  .stepper{flex:1;overflow-y:auto;padding:0 16px}
+  .step-item{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:var(--r);
+             cursor:pointer;margin-bottom:4px;transition:background .15s}
+  .step-item:hover{background:var(--panel2)}
+  .step-item.active{background:var(--accent2)}
+  .step-icon{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;
+             justify-content:center;font-size:13px;font-weight:600;border:2px solid var(--border);
+             flex-shrink:0;background:var(--bg)}
+  .step-item.done .step-icon{background:var(--green);border-color:var(--green);color:#000}
+  .step-item.active .step-icon{border-color:var(--accent);color:var(--accent)}
+  .step-item.pending .step-icon{color:var(--muted)}
+  .step-num{font-size:11px;color:var(--muted)}
+  .step-label{font-size:14px;font-weight:500}
+  .step-item.active .step-label{color:#fff}
+  .step-item.done .step-label{color:var(--text)}
+  .step-item.pending .step-label{color:var(--muted)}
+
+  .main{flex:1;display:flex;flex-direction:column;overflow:hidden}
+  .topbar{padding:20px 32px;border-bottom:1px solid var(--border);
+          display:flex;justify-content:space-between;align-items:center}
+  .topbar h2{margin:0;font-size:20px}
+  .topbar .sub{font-size:13px;color:var(--muted);margin-top:2px}
+  .content{flex:1;overflow-y:auto;padding:28px 32px 60px}
+  .step-panel{display:none;max-width:820px}
+  .step-panel.visible{display:block}
+
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:var(--r);
+        padding:20px;margin-bottom:16px}
+  .card h3{margin:0 0 16px;font-size:15px}
+  .card p{font-size:13px;color:var(--muted);margin:0 0 12px}
+  .field{margin-bottom:14px}
+  .field:last-child{margin-bottom:0}
+  .field label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:500}
+  .field .hint{font-size:11px;color:var(--muted);margin-top:4px}
+  input[type=text],input[type=number],input[type=password],select,textarea{
+    width:100%;background:var(--bg);border:1px solid var(--border);border-radius:8px;
+    padding:9px 12px;color:var(--text);font-size:14px;font-family:inherit}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent)}
+  textarea{resize:vertical;min-height:80px;font-family:ui-monospace,SFMono-Regular,monospace;font-size:12px}
+  .row{display:flex;gap:12px}
+  .row .field{flex:1}
+
+  .opt-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  .opt{border:1px solid var(--border);border-radius:8px;padding:14px;cursor:pointer;
+       transition:all .15s}
+  .opt:hover{border-color:var(--accent)}
+  .opt.selected{border-color:var(--accent);background:rgba(47,129,247,.08)}
+  .opt .name{font-weight:600;font-size:14px}
+  .opt .desc{font-size:11px;color:var(--muted);margin-top:4px}
+  .opt .badge{font-size:10px;color:var(--green);margin-top:6px}
+  .opt .badge.miss{color:var(--red)}
+  .opt .title{font-weight:600;font-size:14px;display:flex;justify-content:space-between}
+  .opt .rec{font-size:10px;background:var(--green);color:#000;padding:2px 6px;border-radius:4px;font-weight:600}
+  .opt .meta{font-size:11px;color:var(--muted);margin-top:8px}
+  .opt .meta div{margin-top:2px}
+
+  .btn{background:var(--accent);color:#fff;border:none;border-radius:8px;padding:10px 20px;
+       font-size:14px;font-weight:600;cursor:pointer;transition:background .15s;font-family:inherit}
+  .btn:hover{background:var(--accent2)}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .btn.secondary{background:var(--panel2);border:1px solid var(--border)}
+  .btn.secondary:hover{background:var(--border)}
+  .btn.big{padding:14px 28px;font-size:16px;width:100%;text-align:center;text-decoration:none;display:inline-block}
+  .btn.success{background:var(--green);color:#000}
+  .actions{display:flex;gap:10px;margin-top:16px;align-items:center}
+  .actions .spacer{flex:1}
+
+  .log-box{background:#010409;border:1px solid var(--border);border-radius:var(--r);padding:14px;
+           font-family:ui-monospace,SFMono-Regular,monospace;font-size:12px;line-height:1.6;
+           max-height:340px;overflow-y:auto;white-space:pre-wrap;word-break:break-word}
+  .log-line{color:var(--text)}
+  .log-line.iter{color:var(--accent)}
+  .log-line.validation{color:var(--yellow)}
+  .log-line.error{color:var(--red)}
+  .log-line.success{color:var(--green)}
+  .log-line.muted{color:var(--muted)}
+
+  .progress-wrap{margin:12px 0}
+  .progress-track{background:var(--border);height:6px;border-radius:3px;overflow:hidden}
+  .progress-fill{background:var(--accent);height:100%;width:0%;transition:width .3s}
+  .progress-label{font-size:12px;color:var(--muted);margin-top:6px;display:flex;justify-content:space-between}
+
+  canvas.chart{width:100%;height:140px;background:#010409;border:1px solid var(--border);border-radius:8px}
+
+  .badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600}
+  .badge.green{background:rgba(63,185,80,.15);color:var(--green)}
+  .badge.red{background:rgba(248,81,73,.15);color:var(--red)}
+  .badge.yellow{background:rgba(210,153,34,.15);color:var(--yellow)}
+
+  .dataset-row{background:var(--bg);border:1px solid var(--border);border-radius:8px;
+               padding:10px 12px;margin-bottom:6px;font-size:12px;font-family:ui-monospace,monospace}
+  .dataset-row .role{color:var(--accent);font-weight:600}
+  .dataset-row .content{margin-top:2px;color:var(--text);white-space:pre-wrap;word-break:break-word}
+
+  .download-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px}
+  .download-card{border:1px solid var(--border);border-radius:var(--r);padding:20px;text-align:center}
+  .download-card h4{margin:0 0 4px;font-size:15px}
+  .download-card p{font-size:12px;color:var(--muted);margin:0 0 14px}
+  .download-card .path{font-family:ui-monospace,monospace;font-size:10px;color:var(--muted);
+                       margin-top:10px;word-break:break-all}
+
+  code{background:var(--bg);padding:2px 6px;border-radius:4px;font-size:12px;
+       font-family:ui-monospace,SFMono-Regular,monospace;border:1px solid var(--border)}
+</style>
+</head>
+<body>
+
+<div class="sidebar">
+  <div class="brand">
+    <h1>🛠 Fine-Tuning Workbench</h1>
+    <p>Describe → Generate → Train → Export</p>
+  </div>
+  <div class="stepper" id="stepper"></div>
+</div>
+
+<div class="main">
+  <div class="topbar">
+    <div>
+      <h2 id="stepTitle">Loading…</h2>
+      <div class="sub" id="stepSub"></div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <span id="llamaStatus" class="badge yellow">checking…</span>
+      <button class="btn secondary" onclick="resetAll()">Reset</button>
+    </div>
+  </div>
+  <div class="content" id="content"></div>
+</div>
+
+<script>
+// ────────────────────────────────────────────────────────────────────────── //
+const STEPS = [
+  {id:"setup",   n:1, label:"Setup",            title:"Pick Your Models",       sub:"Choose the local model that generates data + the model you'll train"},
+  {id:"goal",    n:2, label:"Describe Goal",    title:"Describe Your Goal",     sub:"In plain English — the AI parses it into a structured spec"},
+  {id:"generate",n:3, label:"Generate Dataset", title:"Generate Dataset",       sub:"Your local model synthesizes training data for your goal"},
+  {id:"review",  n:4, label:"Review & Import",  title:"Review & Refine",        sub:"Approve the dataset, edit, or import your own"},
+  {id:"train",   n:5, label:"Train",            title:"Train (Local MLX)",      sub:"LoRA fine-tune on your Mac — real loss curve, no cloud"},
+  {id:"export",  n:6, label:"Export & Download",title:"Export & Download",      sub:"Fuse, convert to GGUF, download — use in Ollama or anywhere"},
+];
+let state = {completed:{}, goal_spec:{}, gen_backend:"ollama", preset_id:"7b"};
+let active = 1;
+let presets=[], backends={};
+let lossHistory=[];
+
+async function init(){
+  await Promise.all([loadState(), loadPresets(), loadBackends(), loadLlamaStatus()]);
+  // jump to first incomplete step
+  for (const s of STEPS){ if(!state.completed[s.id]){ active=s.n; break; } active=s.n+1; }
+  active = Math.min(active, 6);
+  renderStepper(); renderContent(); connectWS();
+}
+
+async function loadState(){ const r=await fetch("/api/state"); state={...state, ...(await r.json())}; }
+async function loadPresets(){ const r=await fetch("/api/presets"); presets=(await r.json()).presets||[]; }
+async function loadBackends(){ const r=await fetch("/api/backends"); backends=await r.json(); }
+async function loadLlamaStatus(){
+  try{
+    const r=await fetch("/api/llamacpp/status"); const d=await r.json();
+    const el=document.getElementById("llamaStatus");
+    if(d.ready){ el.textContent="llama.cpp ✓"; el.className="badge green"; }
+    else{ el.textContent="llama.cpp ✗ (GGUF export needs setup)"; el.className="badge red"; }
+    state._llama=d;
+  }catch(e){}
+}
+async function resetAll(){
+  if(!confirm("Reset everything? Files on disk are kept.")) return;
+  await fetch("/api/state/reset",{method:"POST"});
+  await loadState(); active=1; renderStepper(); renderContent();
+}
+
+// ─── Stepper ─────────────────────────────────────────────────────────────── //
+function renderStepper(){
+  document.getElementById("stepper").innerHTML = STEPS.map(s=>{
+    const done=state.completed[s.id], a=active===s.n;
+    const cls=done?"done":a?"active":"pending";
+    return `<div class="step-item ${cls} ${a?'active':''}" onclick="go(${s.n})">
+      <div class="step-icon">${done?'✓':s.n}</div>
+      <div><div class="step-num">STEP ${s.n}</div><div class="step-label">${s.label}</div></div>
+    </div>`;
+  }).join("");
+}
+function go(n){ active=n; renderStepper(); renderContent(); }
+function advance(){ if(active<6){active++; renderStepper(); renderContent();} }
+
+// ─── Content dispatcher ──────────────────────────────────────────────────── //
+function renderContent(){
+  const s=STEPS[active-1];
+  document.getElementById("stepTitle").textContent=s.title;
+  document.getElementById("stepSub").textContent=s.sub;
+  const c=document.getElementById("content");
+  c.innerHTML = ({setup:renderSetup, goal:renderGoal, generate:renderGenerate,
+                  review:renderReview, train:renderTrain, export_:renderExport}[s.id]||renderSetup)();
+  if(s.id==="setup"){ selBackend(state.gen_backend||"ollama"); selPreset(state.preset_id||"7b"); }
+}
+
+// ─── Step 1: Setup ───────────────────────────────────────────────────────── //
+function renderSetup(){
+  const pcards = presets.map(p=>`<div class="opt" id="ps-${p.id}" onclick="selPreset('${p.id}')">
+    <div class="title">${p.label} ${p.recommended?'<span class="rec">RECOMMENDED</span>':''}</div>
+    <div class="meta"><div>${p.model_id}</div><div>📊 ${p.memory_gb}</div><div>⏱ ~${p.time_per_epoch}/epoch</div></div>
+  </div>`).join("");
+  return `
+  <div class="card">
+    <h3>Generation model (writes your dataset)</h3>
+    <p>The local model the AI uses to synthesize training data in Step 3.</p>
+    <div class="opt-grid">
+      <div class="opt" id="bk-ollama" onclick="selBackend('ollama')"><div class="name">Ollama</div><div class="desc">local daemon</div><div class="badge" id="bk-ollama-s">…</div></div>
+      <div class="opt" id="bk-llamacpp" onclick="selBackend('llamacpp')"><div class="name">llama.cpp</div><div class="desc">.gguf file</div><div class="badge" id="bk-llamacpp-s">…</div></div>
+      <div class="opt" id="bk-hf" onclick="selBackend('hf')"><div class="name">HuggingFace</div><div class="desc">free remote</div><div class="badge" id="bk-hf-s">…</div></div>
+    </div>
+  </div>
+  <div class="card" id="bkConfig"></div>
+  <div class="card">
+    <h3>Training model (what you fine-tune)</h3>
+    <p>The base model MLX will LoRA-tune in Step 5. Honest guidance for a 64GB Mac.</p>
+    <div class="opt-grid">${pcards}</div>
+  </div>
+  <div class="actions"><div class="spacer"></div><button class="btn" onclick="submitSetup()">Continue →</button></div>`;
+}
+function selBackend(b){
+  state.gen_backend=b;
+  ["ollama","llamacpp","hf"].forEach(x=>{
+    const el=document.getElementById("bk-"+x); if(el) el.classList.toggle("selected",x===b);
+    const hs=document.getElementById("bk-"+x+"-s");
+    if(hs){ const h=backends.health?.[x]; hs.textContent=h?"ready":"not installed"; hs.className="badge "+(h?"":"miss"); }
+  });
+  const card=document.getElementById("bkConfig");
+  if(b==="ollama"){
+    card.innerHTML=`<h3>Ollama model</h3>
+      <div class="field"><label>Installed models</label><select id="omSel" onchange="document.getElementById('omInp').value=this.value"><option value="">loading…</option></select></div>
+      <div class="field"><label>Or custom tag</label><input type="text" id="omInp" value="${state.gen_model||''}" placeholder="nemotron3:33b-q4_K_M"></div>`;
+    loadOllamaIntoSelect();
+  } else if(b==="llamacpp"){
+    card.innerHTML=`<h3>GGUF file</h3>
+      <div class="field"><label>Path to .gguf</label><input type="text" id="gp" value="${state.gguf_path||''}" placeholder="/path/to/model.gguf"></div>
+      <div class="hint">Used as the dataset generator. No daemon needed.</div>`;
+  } else if(b==="hf"){
+    card.innerHTML=`<h3>HuggingFace</h3>
+      <div class="field"><label>Model id</label><input type="text" id="hm" value="${state.gen_model||''}" placeholder="meta-llama/Llama-3.1-8B-Instruct"></div>
+      <div class="field"><label>HF token <span style="color:var(--muted)">(free)</span></label><input type="password" id="ht" value="${state.hf_token||''}" placeholder="hf_…"></div>`;
+  }
+}
+async function loadOllamaIntoSelect(){
+  const sel=document.getElementById("omSel"); if(!sel) return;
+  try{
+    const r=await fetch("/api/ollama/models"); const d=await r.json();
+    const ms=d.models||[]; if(!ms.length){sel.innerHTML='<option value="">none — type a tag</option>';return;}
+    sel.innerHTML=ms.map(m=>`<option value="${m}" ${m===state.gen_model?'selected':''}>${m}</option>`).join("");
+  }catch(e){sel.innerHTML='<option value="">Ollama not reachable</option>';}
+}
+function selPreset(id){
+  state.preset_id=id;
+  presets.forEach(p=>{const el=document.getElementById("ps-"+p.id); if(el) el.classList.toggle("selected",p.id===id);});
+}
+async function submitSetup(){
+  const b=state.gen_backend; let model="",gguf="",token="";
+  if(b==="ollama") model=document.getElementById("omInp").value.trim()||document.getElementById("omSel").value;
+  else if(b==="llamacpp") gguf=document.getElementById("gp").value.trim();
+  else if(b==="hf"){ model=document.getElementById("hm").value.trim(); token=document.getElementById("ht").value.trim(); }
+  const body={gen_backend:b,gen_model:model,gguf_path:gguf,hf_token:token,preset_id:state.preset_id};
+  const r=await fetch("/api/setup",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  if(!r.ok){const e=await r.json().catch(()=>({detail:"?"}));alert("Setup failed: "+e.detail);return;}
+  state={...state,...(await r.json())}; active=2; renderStepper(); renderContent();
+}
+
+// ─── Step 2: Goal ────────────────────────────────────────────────────────── //
+function renderGoal(){
+  return `
+  <div class="card">
+    <h3>What do you want to fine-tune for?</h3>
+    <p>Describe your goal in plain English. The local model parses it into a structured spec
+       (goal type, domain, system prompt, example seeds). You'll review everything before training.</p>
+    <div class="field">
+      <label>Your goal</label>
+      <textarea id="goalText" rows="5" placeholder="e.g. I want a model that writes defensive Rust code for game development — ECS systems, save-file migration, and deterministic netcode. Output should be terse and include inline comments explaining the unsafe choices."></textarea>
+      <div class="hint">Be specific: domain, desired style, and what the model should produce all help the AI generate a better dataset.</div>
+    </div>
+    <div class="actions"><button class="btn secondary" onclick="active=1;renderStepper();renderContent();">← Back</button><div class="spacer"></div><button class="btn" onclick="parseGoal()">Parse Goal</button></div>
+  </div>
+  <div class="card" id="goalResult" style="display:none"><div id="goalBody"></div></div>
+  <div class="card" id="goalLog" style="display:none"><div class="log-box" id="goalLogBox"></div></div>`;
+}
+async function parseGoal(){
+  const text=document.getElementById("goalText").value.trim();
+  if(!text){alert("Describe your goal first.");return;}
+  document.getElementById("goalLog").style.display="block";
+  document.getElementById("goalLogBox").innerHTML="";
+  logLine("goalLogBox","Asking local model to parse your goal…","");
+  const r=await fetch("/api/goal/parse",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({goal_text:text})});
+}
+
+// ─── Step 3: Generate ────────────────────────────────────────────────────── //
+function renderGenerate(){
+  const sp=state.goal_spec||{};
+  return `
+  <div class="card">
+    <h3>Generate Dataset</h3>
+    <p>The local model will create <strong>${state.n_samples||sp.suggested_samples||50}</strong> training examples
+       based on your parsed goal. Each example is validated; bad ones are regenerated.</p>
+    <div class="field"><label>How many samples?</label><input type="number" id="nSamp" value="${state.n_samples||sp.suggested_samples||50}" min="10" max="200"></div>
+    <div class="actions"><button class="btn secondary" onclick="active=2;renderStepper();renderContent();">← Back</button><div class="spacer"></div><button class="btn" onclick="runGen()">▶ Generate</button></div>
+  </div>
+  <div class="card" id="genProg" style="display:none">
+    <h3>Progress</h3>
+    <div class="progress-wrap"><div class="progress-track"><div class="progress-fill" id="genBar"></div></div>
+      <div class="progress-label"><span id="genCount">0 / 0</span><span id="genValid"></span></div></div>
+    <div class="log-box" id="genLog"></div>
+  </div>`;
+}
+async function runGen(){
+  const n=parseInt(document.getElementById("nSamp").value);
+  document.getElementById("genProg").style.display="block";
+  document.getElementById("genLog").innerHTML="";
+  document.getElementById("genBar").style.width="0%";
+  logLine("genLog","Starting generation…","");
+  await fetch("/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({n_samples:n})});
+}
+
+// ─── Step 4: Review ──────────────────────────────────────────────────────── //
+function renderReview(){
+  return `
+  <div class="card">
+    <h3>Generated Dataset</h3>
+    <p>Preview of the first rows. The full dataset is what will be trained on.</p>
+    <button class="btn secondary" onclick="loadPreview()">Refresh preview</button>
+    <div id="dsPreview" style="margin-top:14px"></div>
+  </div>
+  <div class="card">
+    <h3>Import your own data (optional)</h3>
+    <p>Merge in a .jsonl/.json file, or paste rows. Formats accepted: <code>{"messages":[...]}</code>, <code>{"prompt","completion"}</code>.</p>
+    <div class="field"><label>File path on disk</label><input type="text" id="impPath" placeholder="/path/to/data.jsonl"></div>
+    <div class="field"><label>Or paste JSONL</label><textarea id="impPaste" rows="4" placeholder='{"prompt":"...","completion":"..."}'></textarea></div>
+    <div class="field"><label>Merge mode</label>
+      <select id="impMode"><option value="merge">Merge with generated</option><option value="replace">Replace generated</option></select>
+    </div>
+    <div class="actions"><button class="btn secondary" onclick="impData()">Import</button></div>
+    <div id="impResult" style="margin-top:10px"></div>
+  </div>
+  <div class="card">
+    <h3>System prompt (optional)</h3>
+    <p>Used as the leading system message in training. Defaults to what the AI generated.</p>
+    <div class="field"><textarea id="sysPrompt" rows="3">${state.system_prompt||state.goal_spec.system_prompt||''}</textarea></div>
+    <div class="actions"><button class="btn secondary" onclick="active=3;renderStepper();renderContent();">← Back</button>
+      <div class="spacer"></div><button class="btn success" onclick="approve()">✓ Approve & Continue</button></div>
+  </div>`;
+}
+async function loadPreview(){
+  const el=document.getElementById("dsPreview"); el.innerHTML="loading…";
+  const r=await fetch("/api/dataset/preview"); const d=await r.json();
+  if(!d.count){el.innerHTML="<em>No data yet. Generate first.</em>";return;}
+  el.innerHTML=`<div style="margin-bottom:8px"><span class="badge green">${d.count} rows</span></div>` +
+    d.rows.slice(0,5).map(ex=>{
+      const msgs=ex.messages||[{role:"user",content:ex.prompt||ex.input||ex.question},
+                               {role:"assistant",content:ex.completion||ex.output||ex.answer}];
+      return msgs.map(m=>`<div class="dataset-row"><span class="role">${m.role}:</span><div class="content">${(m.content||"").slice(0,300)}${(m.content||"").length>300?"…":""}</div></div>`).join("");
+    }).join("<div style='height:6px'></div>");
+}
+async function impData(){
+  const body={file_path:document.getElementById("impPath").value.trim(),
+              paste_text:document.getElementById("impPaste").value.trim(),
+              merge_mode:document.getElementById("impMode").value};
+  document.getElementById("impResult").innerHTML="<em>importing…</em>";
+  await fetch("/api/dataset/import",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+}
+async function approve(){
+  const sp=document.getElementById("sysPrompt").value;
+  // send "approve" with no rows = use generated as-is
+  await fetch("/api/dataset/review",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({rows:[],action:"approve",system_prompt:sp})});
+}
+
+// ─── Step 5: Train ───────────────────────────────────────────────────────── //
+function renderTrain(){
+  const preset=presets.find(p=>p.id===state.preset_id)||presets[1];
+  return `
+  <div class="card">
+    <h3>LoRA Training Config</h3>
+    <p>Base model: <code>${preset?.model_id||'???'}</code> — ${preset?.note||''}</p>
+    <div class="row">
+      <div class="field"><label>Iterations</label><input type="number" id="iters" value="${state.iters||600}" step="50"></div>
+      <div class="field"><label>Batch size</label><input type="number" id="bs" value="${state.batch_size||4}"></div>
+      <div class="field"><label>LoRA rank</label><input type="number" id="rank" value="${state.rank||16}"></div>
+    </div>
+    <div class="actions"><button class="btn secondary" onclick="active=4;renderStepper();renderContent();">← Back</button>
+      <div class="spacer"></div><button class="btn" id="cfgBtn" onclick="configure()">Build Config</button></div>
+  </div>
+  <div class="card" id="trainCard" style="display:none">
+    <h3>Ready to train</h3>
+    <p>Training will run <code>mlx_lm.lora</code> locally. Watch the loss drop in real time.</p>
+    <button class="btn success big" id="trainBtn" onclick="runTrain()">▶ Start Training</button>
+  </div>
+  <div class="card" id="trainProg" style="display:none">
+    <h3>Training progress</h3>
+    <canvas class="chart" id="lossChart"></canvas>
+    <div class="log-box" id="trainLog" style="margin-top:12px;max-height:240px"></div>
+  </div>`;
+}
+async function configure(){
+  const body={iters:parseInt(document.getElementById("iters").value),
+              batch_size:parseInt(document.getElementById("bs").value),
+              rank:parseInt(document.getElementById("rank").value),
+              num_layers:16,learning_rate:1e-5};
+  const r=await fetch("/api/train/configure",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  document.getElementById("trainCard").style.display="block";
+}
+async function runTrain(){
+  document.getElementById("trainProg").style.display="block";
+  document.getElementById("trainLog").innerHTML="";
+  lossHistory=[]; drawLoss();
+  document.getElementById("trainBtn").disabled=true;
+  await fetch("/api/train/run",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
+}
+
+// ─── Step 6: Export ──────────────────────────────────────────────────────── //
+function renderExport(){
+  const llamaReady = state._llama?.ready;
+  return `
+  <div class="card">
+    <h3>Export your trained model</h3>
+    <p>Fuse LoRA adapters back into the base model, then convert to GGUF so you can use it in Ollama, LM Studio, or anywhere.</p>
+    ${!llamaReady ? `<div class="log-line error" style="margin-bottom:12px">⚠ llama.cpp not set up — GGUF export will be skipped (MLX still works). Run: <code>bash setup_llamacpp.sh</code></div>`:''}
+    <div class="row">
+      <div class="field"><label>Quantization</label>
+        <select id="qtype">
+          <option value="Q4_K_M">Q4_K_M (recommended — 4-bit, ~4-5GB)</option>
+          <option value="Q5_K_M">Q5_K_M (5-bit, ~6GB, higher quality)</option>
+          <option value="Q8_0">Q8_0 (8-bit, ~9GB, near-lossless)</option>
+          <option value="f16">f16 (no quantization, ~14GB)</option>
+        </select>
+      </div>
+    </div>
+    <div class="actions"><button class="btn secondary" onclick="active=5;renderStepper();renderContent();">← Back</button>
+      <div class="spacer"></div><button class="btn" onclick="runExport()">▶ Export</button></div>
+  </div>
+  <div class="card" id="exportProg" style="display:none"><h3>Export log</h3><div class="log-box" id="exportLog"></div></div>
+  <div class="card" id="downloadCard" style="display:none">
+    <h3>🎉 Your model is ready</h3>
+    <p>Download in your preferred format:</p>
+    <div class="download-grid">
+      <div class="download-card">
+        <h4>📦 GGUF</h4><p>For Ollama, LM Studio, llama.cpp</p>
+        <a class="btn big" href="/api/download/gguf" download>⬇ Download .gguf</a>
+        <div class="path" id="ggufPath"></div>
+      </div>
+      <div class="download-card">
+        <h4>🍎 MLX</h4><p>For server.py, mlx_lm (fastest on Mac)</p>
+        <a class="btn big secondary" href="/api/download/mlx" download>⬇ Download MLX</a>
+        <div class="path" id="mlxPath"></div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:14px;background:var(--bg)">
+      <h4 style="margin:0 0 8px;font-size:13px">Load into Ollama:</h4>
+      <div class="log-box" style="max-height:none;margin:0">
+        <div class="log-line muted"># 1. Download the Modelfile</div>
+        <div class="log-line muted"># 2. Put the .gguf and Modelfile in the same folder</div>
+        <div class="log-line">ollama create my-model -f Modelfile</div>
+        <div class="log-line">ollama run my-model</div>
+      </div>
+      <div style="margin-top:10px"><a class="btn secondary" href="/api/download/modelfile" download>⬇ Download Modelfile</a></div>
+    </div>
+  </div>`;
+}
+async function runExport(){
+  document.getElementById("exportProg").style.display="block";
+  document.getElementById("exportLog").innerHTML="";
+  document.getElementById("downloadCard").style.display="none";
+  const q=document.getElementById("qtype").value;
+  const body={quantize:q!=="f16", qtype:q==="f16"?"Q4_K_M":q};
+  await fetch("/api/export",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+}
+
+// ─── WebSocket ───────────────────────────────────────────────────────────── //
+let ws;
+function connectWS(){
+  const proto=location.protocol==="https:"?"wss":"ws";
+  ws=new WebSocket(`${proto}://${location.host}/ws`);
+  ws.onmessage=e=>handle(JSON.parse(e.data));
+  ws.onclose=()=>setTimeout(connectWS,2000);
+}
+function handle(m){
+  const step=m.step;
+  if(step==="goal") handleGoal(m);
+  else if(step==="generate") handleGen(m);
+  else if(step==="review") handleReview(m);
+  else if(step==="train") handleTrain(m);
+  else if(step==="export") handleExport(m);
+}
+function handleGoal(m){
+  document.getElementById("goalLog").style.display="block";
+  if(m.type==="log") logLine("goalLogBox",m.message,"");
+  else if(m.type==="done"){
+    state.goal_spec=m.spec; state.n_samples=m.spec.suggested_samples;
+    logLine("goalLogBox","✓ Goal parsed","success");
+    const body=document.getElementById("goalResult");
+    body.style.display="block";
+    const s=m.spec;
+    document.getElementById("goalBody").innerHTML=`
+      <h3>Parsed spec</h3>
+      <div class="row">
+        <div class="field"><label>Type</label><div>${s.goal_type}</div></div>
+        <div class="field"><label>Domain</label><div>${s.domain||'—'}</div></div>
+        <div class="field"><label>Suggested samples</label><div>${s.suggested_samples}</div></div>
+      </div>
+      <div class="field"><label>Summary</label><div>${s.summary}</div></div>
+      <div class="field"><label>System prompt</label><div style="font-family:monospace;font-size:11px;white-space:pre-wrap">${(s.system_prompt||'—')}</div></div>
+      <div class="field"><label>Example seeds (${s.example_seeds.length})</label>
+        <div style="font-size:12px;color:var(--muted)">${s.example_seeds.slice(0,8).map(x=>`• ${x}`).join('<br>')}${s.example_seeds.length>8?'<br>…':''}</div>
+      </div>`;
+    state.completed.goal=true;
+    setTimeout(()=>{active=3;renderStepper();renderContent();},1500);
+  } else if(m.type==="error") logLine("goalLogBox","ERROR: "+m.message,"error");
+}
+function handleGen(m){
+  document.getElementById("genProg").style.display="block";
+  if(m.type==="start"){document.getElementById("genCount").textContent=`0 / ${m.total}`;}
+  else if(m.type==="example"){logLine("genLog",`[${m.index}/${m.total}] ${m.seed}…`,"");}
+  else if(m.type==="example_done"){
+    if(m.valid){logLine("genLog",`[${m.index}/${m.total}] ✓`,"success");}
+    else{logLine("genLog",`[${m.index}/${m.total}] ✗ ${(m.errors||[]).join('; ')}`,"error");}
+    const idx=m.index,total=STEPS?undefined:undefined;
+  }
+  else if(m.type==="done"){
+    logLine("genLog",`✓ ${m.count} examples generated`,"success");
+    if(m.preview){
+      m.preview.slice(0,3).forEach((ex,i)=>{
+        const c=(ex.completion||"").slice(0,80);
+        logLine("genLog",`  preview ${i+1}: ${c}…`,"muted");
+      });
+    }
+    state.completed.generate=true;
+    setTimeout(()=>{active=4;loadState().then(()=>{renderStepper();renderContent();});},1500);
+  }
+  else if(m.type==="error") logLine("genLog","ERROR: "+m.message,"error");
+  else if(m.type==="log") logLine("genLog",m.message,"muted");
+}
+function handleReview(m){
+  if(m.type==="import_done"){
+    document.getElementById("impResult").innerHTML=`<span class="badge green">imported ${m.imported} (${m.removed_dupes} dupes removed) → ${m.count} total</span>`;
+    loadPreview();
+  }
+  else if(m.type==="done"){
+    state.completed.review=true;
+    setTimeout(()=>{active=5;loadState().then(()=>{renderStepper();renderContent();});},1000);
+  }
+  else if(m.type==="error") alert("Review error: "+m.message);
+}
+function handleTrain(m){
+  if(m.type==="configured"){
+    document.getElementById("trainCard").style.display="block";
+    logLine("trainLog","Config built: "+m.model,"success");
+  }
+  else if(m.type==="iter"){
+    logLine("trainLog",`Iter ${m.iter} — loss ${m.loss.toFixed(4)}`,"iter");
+    lossHistory.push(m.loss); drawLoss();
+  }
+  else if(m.type==="validation") logLine("trainLog",`Validation loss: ${m.loss.toFixed(4)}`,"validation");
+  else if(m.type==="log") logLine("trainLog",m.line,"muted");
+  else if(m.type==="done"||(m.type==="result"&&m.returncode===0)){
+    logLine("trainLog","✓ Training complete","success");
+    state.completed.train=true;
+    document.getElementById("trainBtn").disabled=false;
+    setTimeout(()=>{active=6;loadState().then(()=>{renderStepper();renderContent();});},1500);
+  }
+  else if(m.type==="error"||(m.type==="result"&&m.returncode!==0)){
+    logLine("trainLog","ERROR: "+(m.message||`exit ${m.returncode}`),"error");
+    document.getElementById("trainBtn").disabled=false;
+  }
+}
+function handleExport(m){
+  document.getElementById("exportProg").style.display="block";
+  if(m.type==="log") logLine("exportLog",m.message,"");
+  else if(m.type==="done"){
+    logLine("exportLog","✓ Export complete","success");
+    document.getElementById("downloadCard").style.display="block";
+    document.getElementById("mlxPath").textContent=state.final_mlx_path||m.mlx_path||"";
+    document.getElementById("ggufPath").textContent=m.gguf_path||"(skipped)";
+    state.completed.export=true;
+    loadState();
+  }
+  else if(m.type==="error") logLine("exportLog","ERROR: "+m.message,"error");
+}
+
+// ─── Helpers ─────────────────────────────────────────────────────────────── //
+function logLine(boxId,text,cls){
+  const el=document.getElementById(boxId); if(!el)return;
+  const d=document.createElement("div"); d.className="log-line "+(cls||"");
+  d.textContent=text; el.appendChild(d); el.scrollTop=el.scrollHeight;
+}
+function drawLoss(){
+  const c=document.getElementById("lossChart"); if(!c)return;
+  const ctx=c.getContext("2d"); const w=c.width=c.offsetWidth,h=c.height=c.offsetHeight;
+  ctx.clearRect(0,0,w,h);
+  if(lossHistory.length<2)return;
+  const mx=Math.max(...lossHistory),mn=Math.min(...lossHistory),rg=(mx-mn)||1;
+  ctx.strokeStyle="#30363d";ctx.lineWidth=1;
+  ctx.beginPath();ctx.moveTo(40,4);ctx.lineTo(40,h-20);ctx.lineTo(w-8,h-20);ctx.stroke();
+  ctx.fillStyle="#8b949e";ctx.font="10px ui-monospace";
+  ctx.fillText(mx.toFixed(3),4,12);ctx.fillText(mn.toFixed(3),4,h-22);
+  ctx.strokeStyle="#2f81f7";ctx.lineWidth=2;ctx.beginPath();
+  lossHistory.forEach((l,i)=>{
+    const x=40+(i/(lossHistory.length-1))*(w-48);
+    const y=4+(1-(l-mn)/rg)*(h-24);
+    if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+  });
+  ctx.stroke();
+}
+
+init();
+</script>
+</body>
+</html>

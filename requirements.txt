@@ -1,0 +1,42 @@
+# Defensive Architect Pipeline — Requirements
+
+## Core (always needed)
+
+fastapi>=0.109.0
+uvicorn[standard]>=0.27.0     # [standard] includes websockets for the wizard
+pydantic>=2.5.0
+pyyaml>=6.0
+
+## Generation backends (Phase 0) — install the ones you'll use
+
+ollama>=0.3.0                 # for --backend ollama
+huggingface_hub>=0.24.0       # for --backend hf (free remote option)
+# llama-cpp-python>=0.3.0     # for --backend llamacpp (loads .gguf files)
+                              # install with: CMAKE_ARGS="-DLLAMA_METAL=on" pip install llama-cpp-python
+
+## Dataset (Phase 1)
+
+datasets>=2.18.0              # only needed if loading external HF traces
+
+## Local training + quantization (Phases 2–3, Mac only)
+
+mlx>=0.17.0
+mlx-lm>=0.20.0                # provides mlx_lm.lora, mlx_lm.fuse, mlx_lm.convert
+
+## Cloud training alternative (optional — 35B/DeltaNet path in train_delta_net.py)
+
+transformers>=4.40.0
+peft>=0.11.0
+accelerate>=0.30.0
+torch>=2.2.0
+# bitsandbytes>=0.42.0        # only if doing QLoRA on a cloud GPU
+
+## Utilities
+
+rich>=13.0.0                  # nicer terminal output
+
+## Development (optional)
+
+pytest>=7.4.0
+black>=23.0.0
+mypy>=1.5.0
